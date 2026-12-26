@@ -22,4 +22,20 @@ public class AuthController(Services.AuthService authService) : ControllerBase
 
         return StatusCode(StatusCodes.Status201Created, response);
     }
+
+    [HttpPost("login")]
+    public async Task<IActionResult> Login(LoginRequest request, CancellationToken ct)
+    {
+        var response = await authService.LoginAsync(request, ct);
+
+        if (response is null)
+        {
+            return Unauthorized(new
+            {
+                Message = "Invalid email or password."
+            });
+        }
+
+        return Ok(response);
+    }
 }
