@@ -1,4 +1,6 @@
 using AuthService.Data;
+using AuthService.Entities;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -17,6 +19,13 @@ var connectionString = builder.Configuration
 builder.Services.AddDbContext<AuthDbContext>(options =>
     options.UseNpgsql(connectionString)
 );
+
+builder.Services.AddScoped<AuthService.Services.AuthService>();
+
+builder.Services.AddScoped<
+    IPasswordHasher<User>,
+    PasswordHasher<User>
+>();
 
 var app = builder.Build();
 
