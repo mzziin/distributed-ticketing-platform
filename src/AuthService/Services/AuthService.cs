@@ -8,7 +8,11 @@ using Npgsql;
 
 namespace AuthService.Services;
 
-public class AuthService(AuthDbContext dbContext,IPasswordHasher<User> passwordHasher)
+public class AuthService(
+    AuthDbContext dbContext,
+    IPasswordHasher<User> passwordHasher,
+    JwtTokenService jwtTokenService
+    )
 {
     public async Task<RegisterResponse?> RegisterAsync(RegisterRequest request, CancellationToken ct)
     {
@@ -55,5 +59,44 @@ public class AuthService(AuthDbContext dbContext,IPasswordHasher<User> passwordH
             user.Role.ToString(),
             user.CreatedAt
         );
+    }
+
+
+    public async Task<LoginResponse?> LoginAsync(LoginRequest request, CancellationToken ct)
+    {
+        var email = request.Email.Trim().ToLowerInvariant();
+
+        var user = await dbContext.Users
+            .FirstOrDefaultAsync(
+                u => u.Email == email,
+                ct
+            );
+
+        if (user is null)
+            return null;
+        
+
+        var result = passwordHasher.VerifyHashedPassword(
+            user,
+            user.PasswordHash,
+            request.Password
+        );
+
+        if (result == PasswordVerificationResult.Failed)
+            return null;
+
+        if (result == PasswordVerificationResult.SuccessRehashNeeded)
+        {
+            user.PasswordHash = passwordHasher.HashPassword(
+                user,
+                request.Password
+            );
+
+            user.UpdatedAt = DateTime.UtcNow;
+
+            await dbContext.SaveChangesAsync(ct);
+        }
+
+        return jwtTokenService.GenerateAccessToken(user);
     }
 }
