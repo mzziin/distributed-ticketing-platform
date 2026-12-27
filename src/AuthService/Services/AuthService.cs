@@ -11,9 +11,34 @@ namespace AuthService.Services;
 public class AuthService(
     AuthDbContext dbContext,
     IPasswordHasher<User> passwordHasher,
-    JwtTokenService jwtTokenService
+    JwtTokenService jwtTokenService,
+    RefreshTokenService refreshTokenService
     )
 {
+
+    private LoginResponse CreateTokenPair(User user, DateTime refreshExpiresAt)
+    {
+        var accessToken = jwtTokenService.GenerateAccessToken(user);
+
+        var refreshToken = refreshTokenService.GenerateToken();
+
+        var entity = new RefreshToken
+        {
+            UserId = user.Id,
+            TokenHash = refreshTokenService.HashToken(refreshToken),
+            ExpiresAt = refreshExpiresAt
+        };
+
+        dbContext.RefreshTokens.Add(entity);
+
+        return new LoginResponse(
+            accessToken.AccessToken,
+            refreshToken,
+            "Bearer",
+            accessToken.ExpiresIn
+        );
+    }
+
     public async Task<RegisterResponse?> RegisterAsync(RegisterRequest request, CancellationToken ct)
     {
         var email = request.Email.Trim().ToLowerInvariant();
@@ -61,7 +86,6 @@ public class AuthService(
         );
     }
 
-
     public async Task<LoginResponse?> LoginAsync(LoginRequest request, CancellationToken ct)
     {
         var email = request.Email.Trim().ToLowerInvariant();
@@ -97,6 +121,84 @@ public class AuthService(
             await dbContext.SaveChangesAsync(ct);
         }
 
-        return jwtTokenService.GenerateAccessToken(user);
+        var response = CreateTokenPair(
+            user,
+            DateTime.UtcNow.AddDays(7)
+        );
+
+        await dbContext.SaveChangesAsync(ct);
+
+        return response;
     }
+
+    public async Task<LoginResponse?> RefreshAsync(RefreshRequest request, CancellationToken ct)
+    {
+        var tokenHash = refreshTokenService.HashToken(request.RefreshToken);
+
+        var now = DateTime.UtcNow;
+
+        var existingToken = await dbContext.RefreshTokens
+            .AsNoTracking()
+            .Include(t => t.User)
+            .FirstOrDefaultAsync(t => t.TokenHash == tokenHash, ct);
+
+        if (existingToken is null ||
+            existingToken.RevokedAt is not null ||
+            existingToken.ExpiresAt <= now)
+        {
+            return null;
+        }
+
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(ct);
+
+        var affectedRows = await dbContext.RefreshTokens
+            .Where(t =>
+                t.Id == existingToken.Id &&
+                t.RevokedAt == null &&
+                t.ExpiresAt > now
+            )
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(
+                    t => t.RevokedAt,
+                    (DateTime?)now
+                ),
+                ct
+            );
+
+        if (affectedRows == 0)
+        {
+            return null;
+        }
+
+        var response = CreateTokenPair(
+            existingToken.User,
+            existingToken.ExpiresAt
+        );
+
+        await dbContext.SaveChangesAsync(ct);
+
+        await transaction.CommitAsync(ct);
+
+        return response;
+    }
+
+    public async Task LogoutAsync(RefreshRequest request,CancellationToken ct)
+    {
+        var tokenHash = refreshTokenService.HashToken(request.RefreshToken);
+
+        var now = DateTime.UtcNow;
+
+        await dbContext.RefreshTokens
+            .Where(t =>
+                t.TokenHash == tokenHash &&
+                t.RevokedAt == null
+            )
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(
+                    t => t.RevokedAt,
+                    (DateTime?)now
+                ),ct
+            );
+    }
+
 }

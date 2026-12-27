@@ -53,7 +53,7 @@ public class JwtTokenService
         );
     }
 
-    public LoginResponse GenerateAccessToken(User user)
+    public (string AccessToken, int ExpiresIn) GenerateAccessToken(User user)
     {
         var now = DateTime.UtcNow;
         var expiresAt = now.AddMinutes(_expirationMinutes);
@@ -92,10 +92,6 @@ public class JwtTokenService
         var accessToken = new JwtSecurityTokenHandler()
             .WriteToken(token);
 
-        return new LoginResponse(
-            accessToken,
-            "Bearer",
-            _expirationMinutes * 60
-        );
+        return (accessToken, _expirationMinutes * 60);
     }
 }

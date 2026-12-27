@@ -21,6 +21,7 @@ builder.Services.AddDbContext<AuthDbContext>(options =>
 );
 
 builder.Services.AddScoped<AuthService.Services.AuthService>();
+builder.Services.AddSingleton<AuthService.Services.RefreshTokenService>();
 
 builder.Services.AddScoped<IPasswordHasher<User>,PasswordHasher<User>>();
 builder.Services.AddSingleton<AuthService.Services.JwtTokenService>();
