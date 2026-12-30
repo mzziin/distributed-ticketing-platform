@@ -13,6 +13,7 @@ builder.Services.AddHealthChecks();
 builder.Services.AddControllers();
 
 builder.Services.AddScoped<EventManagementService>();
+builder.Services.AddScoped<TicketCategoryService>();
 builder.Services.AddDbContext<EventDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection"))
 );
