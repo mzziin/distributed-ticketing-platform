@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using EventService.DTOs;
 using EventService.Services;
@@ -19,29 +20,7 @@ public class EventsController(EventManagementService eventService) : ControllerB
             return Unauthorized();
         }
 
-        if (request.StartAt >= request.EndAt)
-        {
-            ModelState.AddModelError(
-                nameof(request.EndAt),
-                "Event end time must be after its start time."
-            );
-        }
-
-        if (request.SalesStartAt >= request.SalesEndAt)
-        {
-            ModelState.AddModelError(
-                nameof(request.SalesEndAt),
-                "Sales end time must be after sales start time."
-            );
-        }
-
-        if (request.SalesEndAt > request.StartAt)
-        {
-            ModelState.AddModelError(
-                nameof(request.SalesEndAt),
-                "Ticket sales cannot end after the event starts."
-            );
-        }
+        ValidateEventDates(request.StartAt, request.EndAt, request.SalesStartAt, request.SalesEndAt);
 
         if (!ModelState.IsValid)
         {
@@ -59,6 +38,52 @@ public class EventsController(EventManagementService eventService) : ControllerB
             new { id = result.Id },
             result
         );
+    }
+
+    [HttpGet]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetPublishedEvents(
+        [FromQuery] string? search,
+        [FromQuery, Range(1, int.MaxValue)] int page = 1,
+        [FromQuery, Range(1, 100)] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        var result = await eventService.GetPublishedEventsAsync(search, page, pageSize, ct);
+
+        return Ok(result);
+    }
+
+    [HttpPut("{id:guid}")]
+    [Authorize(Roles = "Organizer")]
+    public async Task<IActionResult> Update(
+        Guid id,
+        UpdateEventRequest request,
+        CancellationToken ct)
+    {
+        if (!Guid.TryParse(User.FindFirstValue("sub"), out var organizerId))
+        {
+            return Unauthorized();
+        }
+
+        ValidateEventDates(request.StartAt, request.EndAt, request.SalesStartAt, request.SalesEndAt);
+
+        if (!ModelState.IsValid)
+        {
+            return ValidationProblem(ModelState);
+        }
+
+        var result = await eventService.UpdateAsync(id, organizerId, request, ct);
+
+        return result.Status switch
+        {
+            UpdateEventStatus.Success => Ok(result.Event),
+            UpdateEventStatus.NotFound => NotFound(),
+            UpdateEventStatus.EventNotDraft => Conflict(new
+            {
+                Message = "Events can only be updated while in Draft status."
+            }),
+            _ => StatusCode(StatusCodes.Status500InternalServerError)
+        };
     }
 
     [HttpGet("{id:guid}")]
@@ -120,5 +145,36 @@ public class EventsController(EventManagementService eventService) : ControllerB
             }),
             _ => StatusCode(StatusCodes.Status500InternalServerError)
         };
+    }
+
+    private void ValidateEventDates(
+        DateTimeOffset? startAt,
+        DateTimeOffset? endAt,
+        DateTimeOffset? salesStartAt,
+        DateTimeOffset? salesEndAt)
+    {
+        if (startAt >= endAt)
+        {
+            ModelState.AddModelError(
+                nameof(CreateEventRequest.EndAt),
+                "Event end time must be after its start time."
+            );
+        }
+
+        if (salesStartAt >= salesEndAt)
+        {
+            ModelState.AddModelError(
+                nameof(CreateEventRequest.SalesEndAt),
+                "Sales end time must be after sales start time."
+            );
+        }
+
+        if (salesEndAt > startAt)
+        {
+            ModelState.AddModelError(
+                nameof(CreateEventRequest.SalesEndAt),
+                "Ticket sales cannot end after the event starts."
+            );
+        }
     }
 }

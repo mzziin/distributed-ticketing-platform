@@ -74,6 +74,31 @@ public class TicketCategoriesController(TicketCategoryService ticketCategoryServ
         };
     }
 
+    [HttpDelete("{categoryId:guid}")]
+    [Authorize(Roles = "Organizer")]
+    public async Task<IActionResult> Delete(Guid eventId, Guid categoryId, CancellationToken ct)
+    {
+        if (!Guid.TryParse(User.FindFirstValue("sub"), out var organizerId))
+            return Unauthorized();
+
+        var result = await ticketCategoryService.DeleteAsync(eventId, categoryId, organizerId, ct);
+
+        return result.Status switch
+        {
+            TicketCategoryResultStatus.Success => NoContent(),
+            TicketCategoryResultStatus.NotFound => NotFound(),
+            TicketCategoryResultStatus.EventNotDraft => Conflict(new
+            {
+                Message = "Ticket categories can only be deleted while the event is in Draft status."
+            }),
+            TicketCategoryResultStatus.HasAllocatedTickets => Conflict(new
+            {
+                Message = "Cannot delete a ticket category that has reserved or sold tickets."
+            }),
+            _ => StatusCode(StatusCodes.Status500InternalServerError)
+        };
+    }
+
     [HttpGet]
     [AllowAnonymous]
     public async Task<IActionResult> GetByEvent(Guid eventId, CancellationToken ct)

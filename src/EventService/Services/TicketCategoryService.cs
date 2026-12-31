@@ -13,7 +13,8 @@ public enum TicketCategoryResultStatus
     NotFound,
     EventNotDraft,
     DuplicateName,
-    CapacityTooLow
+    CapacityTooLow,
+    HasAllocatedTickets
 }
 
 public record TicketCategoryResult(
@@ -132,6 +133,50 @@ public class TicketCategoryService(EventDbContext context)
         return new TicketCategoryResult(
             TicketCategoryResultStatus.Success,
             MapToResponse(category));
+    }
+
+    public async Task<TicketCategoryResult> DeleteAsync(
+        Guid eventId,
+        Guid categoryId,
+        Guid organizerId,
+        CancellationToken ct)
+    {
+        await using var transaction = await context.Database.BeginTransactionAsync(ct);
+
+        var matches = await context.Events
+            .FromSqlInterpolated(
+                $"""
+                SELECT * FROM "Events"
+                WHERE "Id" = {eventId} AND "OrganizerId" = {organizerId}
+                FOR SHARE
+                """)
+            .AsNoTracking()
+            .ToListAsync(ct);
+
+        var eventEntity = matches.FirstOrDefault();
+
+        if (eventEntity is null)
+            return new TicketCategoryResult(TicketCategoryResultStatus.NotFound);
+
+        if (eventEntity.Status != EventStatus.Draft)
+            return new TicketCategoryResult(TicketCategoryResultStatus.EventNotDraft);
+
+        var category = await context.TicketCategories
+            .FirstOrDefaultAsync(
+                t => t.Id == categoryId && t.EventId == eventId,
+                ct);
+
+        if (category is null)
+            return new TicketCategoryResult(TicketCategoryResultStatus.NotFound);
+
+        if (category.ReservedQuantity > 0 || category.SoldQuantity > 0)
+            return new TicketCategoryResult(TicketCategoryResultStatus.HasAllocatedTickets);
+
+        context.TicketCategories.Remove(category);
+        await context.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+
+        return new TicketCategoryResult(TicketCategoryResultStatus.Success);
     }
 
     public async Task<List<TicketCategoryResponse>?> GetByEventIdAsync(
