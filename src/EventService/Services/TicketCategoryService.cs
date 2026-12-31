@@ -29,9 +29,19 @@ public class TicketCategoryService(EventDbContext context)
         CreateTicketCategoryRequest request,
         CancellationToken ct)
     {
-        var eventEntity = await context.Events
+        await using var transaction = await context.Database.BeginTransactionAsync(ct);
+
+        var matches = await context.Events
+            .FromSqlInterpolated(
+                $"""
+                SELECT * FROM "Events"
+                WHERE "Id" = {eventId} AND "OrganizerId" = {organizerId}
+                FOR SHARE
+                """)
             .AsNoTracking()
-            .FirstOrDefaultAsync(e => e.Id == eventId && e.OrganizerId == organizerId, ct);
+            .ToListAsync(ct);
+
+        var eventEntity = matches.FirstOrDefault();
 
         if (eventEntity is null)
             return new TicketCategoryResult(TicketCategoryResultStatus.NotFound);
@@ -53,6 +63,7 @@ public class TicketCategoryService(EventDbContext context)
         try
         {
             await context.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
         }
         catch (DbUpdateException ex) when (IsDuplicateNameViolation(ex))
         {
@@ -71,19 +82,33 @@ public class TicketCategoryService(EventDbContext context)
         UpdateTicketCategoryRequest request,
         CancellationToken ct)
     {
+        await using var transaction = await context.Database.BeginTransactionAsync(ct);
+
+        var matches = await context.Events
+            .FromSqlInterpolated(
+                $"""
+                SELECT * FROM "Events"
+                WHERE "Id" = {eventId} AND "OrganizerId" = {organizerId}
+                FOR SHARE
+                """)
+            .AsNoTracking()
+            .ToListAsync(ct);
+
+        var eventEntity = matches.FirstOrDefault();
+
+        if (eventEntity is null)
+            return new TicketCategoryResult(TicketCategoryResultStatus.NotFound);
+
+        if (eventEntity.Status != EventStatus.Draft)
+            return new TicketCategoryResult(TicketCategoryResultStatus.EventNotDraft);
+
         var category = await context.TicketCategories
-            .Include(t => t.Event)
             .FirstOrDefaultAsync(
-                t => t.Id == categoryId &&
-                     t.EventId == eventId &&
-                     t.Event.OrganizerId == organizerId,
+                t => t.Id == categoryId && t.EventId == eventId,
                 ct);
 
         if (category is null)
             return new TicketCategoryResult(TicketCategoryResultStatus.NotFound);
-
-        if (category.Event.Status != EventStatus.Draft)
-            return new TicketCategoryResult(TicketCategoryResultStatus.EventNotDraft);
 
         if (request.Capacity < (long)category.ReservedQuantity + category.SoldQuantity)
             return new TicketCategoryResult(TicketCategoryResultStatus.CapacityTooLow);
@@ -97,6 +122,7 @@ public class TicketCategoryService(EventDbContext context)
         try
         {
             await context.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
         }
         catch (DbUpdateException ex) when (IsDuplicateNameViolation(ex))
         {
@@ -171,6 +197,8 @@ public class TicketCategoryService(EventDbContext context)
                 t.UpdatedAt))
             .FirstOrDefaultAsync(ct);
     }
+
+
 
     private static bool IsDuplicateNameViolation(DbUpdateException ex) =>
         ex.InnerException is PostgresException pgException &&

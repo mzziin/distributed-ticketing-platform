@@ -6,6 +6,20 @@ using Microsoft.EntityFrameworkCore;
 
 namespace EventService.Services;
 
+public enum PublishEventStatus
+{
+    Success,
+    NotFound,
+    AlreadyPublished,
+    NoTicketCategories,
+    SalesWindowEnded
+}
+
+public record PublishEventResult(
+    PublishEventStatus Status,
+    EventResponse? Event = null
+);
+
 public class EventManagementService(EventDbContext context)
 {
     public async Task<EventResponse> CreateAsync(
@@ -56,9 +70,7 @@ public class EventManagementService(EventDbContext context)
             : MapToResponse(eventEntity);
     }
 
-    public async Task<List<EventResponse>> GetMyEventsAsync(
-        Guid organizerId,
-        CancellationToken ct)
+    public async Task<List<EventResponse>> GetMyEventsAsync(Guid organizerId, CancellationToken ct)
     {
         var events = await context.Events
             .AsNoTracking()
@@ -67,6 +79,53 @@ public class EventManagementService(EventDbContext context)
             .ToListAsync(ct);
 
         return events.Select(MapToResponse).ToList();
+    }
+
+    public async Task<PublishEventResult> PublishAsync(
+        Guid eventId,
+        Guid organizerId,
+        CancellationToken ct)
+    {
+        await using var transaction = await context.Database.BeginTransactionAsync(ct);
+
+        var matches = await context.Events
+            .FromSqlInterpolated(
+                $"""
+                SELECT * FROM "Events"
+                WHERE "Id" = {eventId} AND "OrganizerId" = {organizerId}
+                FOR UPDATE
+                """)
+            .ToListAsync(ct);
+
+        var eventEntity = matches.FirstOrDefault();
+
+        if (eventEntity is null)
+            return new PublishEventResult(PublishEventStatus.NotFound);
+
+        if (eventEntity.Status != EventStatus.Draft)
+            return new PublishEventResult(PublishEventStatus.AlreadyPublished);
+
+        var now = DateTime.UtcNow;
+
+        if (eventEntity.SalesEndAt <= now)
+            return new PublishEventResult(PublishEventStatus.SalesWindowEnded);
+
+        var hasCategories = await context.TicketCategories
+            .AsNoTracking()
+            .AnyAsync(t => t.EventId == eventId, ct);
+
+        if (!hasCategories)
+            return new PublishEventResult(PublishEventStatus.NoTicketCategories);
+
+        eventEntity.Status = EventStatus.Published;
+        eventEntity.UpdatedAt = now;
+
+        await context.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+
+        return new PublishEventResult(
+            PublishEventStatus.Success,
+            MapToResponse(eventEntity));
     }
 
     private static EventResponse MapToResponse(Event e)

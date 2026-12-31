@@ -90,4 +90,35 @@ public class EventsController(EventManagementService eventService) : ControllerB
 
         return Ok(result);
     }
+
+    [HttpPost("{id:guid}/publish")]
+    [Authorize(Roles = "Organizer")]
+    public async Task<IActionResult> Publish(Guid id, CancellationToken ct)
+    {
+        if (!Guid.TryParse(User.FindFirstValue("sub"), out var organizerId))
+        {
+            return Unauthorized();
+        }
+
+        var result = await eventService.PublishAsync(id, organizerId, ct);
+
+        return result.Status switch
+        {
+            PublishEventStatus.Success => Ok(result.Event),
+            PublishEventStatus.NotFound => NotFound(),
+            PublishEventStatus.AlreadyPublished => Conflict(new
+            {
+                Message = "Event is already published."
+            }),
+            PublishEventStatus.NoTicketCategories => Conflict(new
+            {
+                Message = "An event must have at least one ticket category before publishing."
+            }),
+            PublishEventStatus.SalesWindowEnded => Conflict(new
+            {
+                Message = "Cannot publish an event after its sales end time has passed."
+            }),
+            _ => StatusCode(StatusCodes.Status500InternalServerError)
+        };
+    }
 }
