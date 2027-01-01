@@ -9,6 +9,8 @@ public class EventDbContext(DbContextOptions<EventDbContext> options) : DbContex
 
     public DbSet<TicketCategory> TicketCategories => Set<TicketCategory>();
 
+    public DbSet<Reservation> Reservations => Set<Reservation>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -95,6 +97,52 @@ public class EventDbContext(DbContextOptions<EventDbContext> options) : DbContex
                     AND "SoldQuantity" >= 0
                     AND "ReservedQuantity"::bigint + "SoldQuantity" <= "Capacity"
                     """
+                );
+            });
+        });
+
+        modelBuilder.Entity<Reservation>(entity =>
+        {
+            entity.HasKey(r => r.Id);
+
+            entity.Property(r => r.Status)
+                .HasConversion<string>()
+                .HasMaxLength(20)
+                .IsRequired();
+
+            entity.Property(r => r.IdempotencyKey)
+                .HasMaxLength(100)
+                .IsRequired();
+
+            entity.HasOne(r => r.TicketCategory)
+                .WithMany()
+                .HasForeignKey(r => r.TicketCategoryId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasIndex(r => new
+            {
+                r.UserId,
+                r.IdempotencyKey
+            }).IsUnique();
+
+            entity.HasIndex(r => r.ExpiresAt)
+                .HasFilter("\"Status\" = 'Active'");
+
+            entity.ToTable("Reservations", table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_Reservations_Quantity",
+                    "\"Quantity\" > 0"
+                );
+
+                table.HasCheckConstraint(
+                    "CK_Reservations_Status",
+                    "\"Status\" IN ('Active', 'Confirmed', 'Released', 'Expired')"
+                );
+
+                table.HasCheckConstraint(
+                    "CK_Reservations_ExpiresAt",
+                    "\"ExpiresAt\" > \"CreatedAt\""
                 );
             });
         });

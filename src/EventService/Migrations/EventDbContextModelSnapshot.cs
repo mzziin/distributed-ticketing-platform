@@ -81,6 +81,60 @@ namespace EventService.Migrations
                         });
                 });
 
+            modelBuilder.Entity("EventService.Entities.Reservation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<Guid>("TicketCategoryId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpiresAt")
+                        .HasFilter("\"Status\" = 'Active'");
+
+                    b.HasIndex("TicketCategoryId");
+
+                    b.HasIndex("UserId", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.ToTable("Reservations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Reservations_ExpiresAt", "\"ExpiresAt\" > \"CreatedAt\"");
+
+                            t.HasCheckConstraint("CK_Reservations_Quantity", "\"Quantity\" > 0");
+
+                            t.HasCheckConstraint("CK_Reservations_Status", "\"Status\" IN ('Active', 'Confirmed', 'Released', 'Expired')");
+                        });
+                });
+
             modelBuilder.Entity("EventService.Entities.TicketCategory", b =>
                 {
                     b.Property<Guid>("Id")
@@ -130,6 +184,17 @@ namespace EventService.Migrations
 
                             t.HasCheckConstraint("CK_TicketCategories_Price", "\"Price\" >= 0");
                         });
+                });
+
+            modelBuilder.Entity("EventService.Entities.Reservation", b =>
+                {
+                    b.HasOne("EventService.Entities.TicketCategory", "TicketCategory")
+                        .WithMany()
+                        .HasForeignKey("TicketCategoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("TicketCategory");
                 });
 
             modelBuilder.Entity("EventService.Entities.TicketCategory", b =>
