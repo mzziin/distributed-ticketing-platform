@@ -265,6 +265,60 @@ public class InventoryService(EventDbContext context)
             .FirstOrDefaultAsync(ct);
     }
 
+    public async Task<int> ExpireBatchAsync(int batchSize, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+
+        await using var transaction = await context.Database.BeginTransactionAsync(ct);
+
+        var expired = await context.Reservations
+            .FromSqlInterpolated(
+                $"""
+                SELECT * FROM "Reservations"
+                WHERE "Status" = 'Active' AND "ExpiresAt" <= {now}
+                ORDER BY "ExpiresAt"
+                LIMIT {batchSize}
+                FOR UPDATE SKIP LOCKED
+                """)
+            .ToListAsync(ct);
+
+        if (expired.Count == 0)
+            return 0;
+
+        foreach (var reservation in expired)
+        {
+            reservation.Status = ReservationStatus.Expired;
+            reservation.UpdatedAt = now;
+        }
+
+        await context.SaveChangesAsync(ct);
+
+        // Update categories in deterministic Id order to avoid deadlocks between concurrent workers.
+        var categoryTotals = expired
+            .GroupBy(r => r.TicketCategoryId)
+            .Select(g => new
+            {
+                TicketCategoryId = g.Key,
+                Quantity = g.Sum(r => r.Quantity)
+            })
+            .OrderBy(g => g.TicketCategoryId)
+            .ToList();
+
+        foreach (var item in categoryTotals)
+        {
+            await context.TicketCategories
+                .Where(t => t.Id == item.TicketCategoryId)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(t => t.ReservedQuantity, t => t.ReservedQuantity - item.Quantity)
+                    .SetProperty(t => t.UpdatedAt, now),
+                    ct);
+        }
+
+        await transaction.CommitAsync(ct);
+
+        return expired.Count;
+    }
+
     private Task<Reservation?> FindByIdempotencyKeyAsync(
         Guid userId,
         string idempotencyKey,

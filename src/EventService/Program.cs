@@ -15,6 +15,7 @@ builder.Services.AddControllers();
 builder.Services.AddScoped<EventManagementService>();
 builder.Services.AddScoped<TicketCategoryService>();
 builder.Services.AddScoped<InventoryService>();
+builder.Services.AddHostedService<ReservationExpirationWorker>();
 builder.Services.AddDbContext<EventDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection"))
 );
