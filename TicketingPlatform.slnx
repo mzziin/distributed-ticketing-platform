@@ -7,4 +7,7 @@
     <Project Path="src/NotificationService/NotificationService.csproj" />
     <Project Path="src/PaymentService/PaymentService.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/EventService.Tests/EventService.Tests.csproj" />
+  </Folder>
 </Solution>
