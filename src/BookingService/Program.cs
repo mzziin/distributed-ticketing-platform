@@ -1,4 +1,6 @@
+using BookingService.Data;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using System.Security.Cryptography;
 
@@ -8,6 +10,16 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks();
 builder.Services.AddControllers();
+
+var connectionString = builder.Configuration
+    .GetConnectionString("DefaultConnection")
+    ?? throw new InvalidOperationException(
+        "Database connection string is missing."
+    );
+
+builder.Services.AddDbContext<BookingDbContext>(options =>
+    options.UseNpgsql(connectionString)
+);
 
 var jwt = builder.Configuration.GetRequiredSection("Jwt");
 
